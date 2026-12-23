@@ -28,10 +28,15 @@ let itemQueued = false;
 addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'Space' && !e.repeat) itemQueued = true;
-  if (e.code === 'KeyR' && race.phase === 'finished') race.reset();
+  if (e.code === 'KeyR' && race.phase === 'finished') {
+    if (race.mode === 'cup' && race.cupRace < 3) race.nextCupRace();
+    else if (race.mode === 'cup') race.setMode('cup');
+    else race.reset();
+  }
   if (e.code === 'Digit1') race.setMode('gp');
   if (e.code === 'Digit2') race.setMode('elimination');
   if (e.code === 'Digit3') race.setMode('timetrial');
+  if (e.code === 'Digit4') race.setMode('cup');
   if (e.code === 'KeyN') race.setMode(race.mode, !race.night);
   keys.add(e.code);
   audio.unlock();
@@ -39,8 +44,11 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => keys.delete(e.code));
 canvas.addEventListener('pointerdown', () => {
   audio.unlock();
-  if (race.phase === 'finished') race.reset();
-  else itemQueued = true;
+  if (race.phase === 'finished') {
+    if (race.mode === 'cup' && race.cupRace < 3) race.nextCupRace();
+    else if (race.mode === 'cup') race.setMode('cup');
+    else race.reset();
+  } else itemQueued = true;
 });
 function playerInput() {
   const left = keys.has('ArrowLeft') || keys.has('KeyA');
@@ -88,6 +96,7 @@ const audio = {
       else if (mine && e.type === 'item') { this.tone(660, 0.1, 'triangle', 0.12); setTimeout(() => this.tone(990, 0.14, 'triangle', 0.12), 90); }
       else if (mine && (e.type === 'boost' || e.type === 'driftBoost' || e.type === 'pad')) this.tone(300, 0.34, 'sawtooth', 0.07, 700);
       else if (mine && e.type === 'petal') this.tone(1320, 0.09, 'sine', 0.07);
+      else if (mine && e.type === 'chain') [784, 988, 1175, 1568].forEach((f, i) => setTimeout(() => this.tone(f, 0.16, 'triangle', 0.13), i * 70));
       else if (mine && e.type === 'spin') this.tone(520, 0.5, 'triangle', 0.12, -380);
       else if (mine && e.type === 'shield') this.tone(780, 0.22, 'sine', 0.1, 240);
       else if (e.type === 'finish') [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, 0.3, 'triangle', 0.13), i * 140));
@@ -128,15 +137,26 @@ function stageShot(name) {
     const p = race.player;
     // Lay the sweeping bloom ribbon the drift just planted, along the road
     // behind and under the player, exactly as sustained drifting leaves it.
-    for (let i = 30; i >= -10; i--) {
+    for (let i = 34; i >= -12; i--) {
       const pt = pointAt(p.progress - i * 34);
       const lane = Math.sin(i * 0.55) * 40;
-      race.bloom.push({ x: pt.x - pt.ty * lane, y: pt.y + pt.tx * lane, life: 13.5 - Math.abs(i) * 0.12, owner: 0 });
+      race.bloom.push({ x: pt.x - pt.ty * lane, y: pt.y + pt.tx * lane, life: 13.5 - Math.abs(i) * 0.1, owner: 3, chain: 4 });
     }
+    // Rivals packed onto the same ribbon, stealing the line beside/behind.
+    [3, 1, 2].forEach((id, i) => {
+      const k = race.karts[id];
+      const pt = pointAt(p.progress - 150 - i * 170);
+      const lane = [-52, 58, -8][i];
+      k.x = pt.x - pt.ty * lane; k.y = pt.y + pt.tx * lane;
+      k.angle = Math.atan2(pt.ty, pt.tx); k.drift = i === 0 ? 1 : 0; k.onBloom = true;
+      k.progress = p.progress - 150 - i * 170;
+    });
+    race.updatePlaces();
     p.bloomMeters = Math.max(p.bloomMeters, 412);
     p.drift = 1; p.driftCharge = 1.7; p.boost = 0.8; p.onBloom = true;
+    p.chain = 4; p.bestChain = 4; p.bloomOwner = 3;
     p.item = 'comet'; p.itemRoll = 0;
-    race.say('DRIFT TO BLOOM!');
+    race.say(''); // the x4 multiplier banner is the headline
   } else if (name === 'race') {
     for (let i = 0; i < 26 * 60; i++) autopilotStep(dt);
     race.player.item = 'comet'; race.player.itemRoll = 0;

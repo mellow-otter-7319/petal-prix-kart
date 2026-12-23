@@ -69,15 +69,15 @@ function drawWorld(ctx, race, cam, w, h) {
   strokeTrack(ctx, 5, 'rgba(255,255,255,0.75)', [34, 40]);
   // BLOOM LANES: ribbons of blossom planted by drifting. Wide, glowing pink
   // so the hook reads from across the room; fades as the lane wilts (14s).
-  for (const pass of [[86, 'rgba(255,93,168,'], [58, 'rgba(255,140,196,'], [30, 'rgba(255,205,232,']]) {
+  for (const pass of [[124, 'rgba(255,70,160,'], [88, 'rgba(255,120,190,'], [48, 'rgba(255,195,228,']]) {
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     let prev = null;
     for (const b of race.bloom) {
       if (Math.abs(b.x - cam.x) > w + 120 || Math.abs(b.y - cam.y) > h + 120) { prev = null; continue; }
       const a = Math.min(1, b.life / 5);
       if (prev && prev.owner === b.owner && Math.hypot(b.x - prev.x, b.y - prev.y) < 90) {
-        ctx.strokeStyle = pass[1] + (0.5 * a) + ')';
-        ctx.lineWidth = pass[0];
+        ctx.strokeStyle = pass[1] + (0.55 * a) + ')';
+        ctx.lineWidth = pass[0] * (1 + 0.16 * ((b.chain || 1) - 1));
         ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
       prev = b;
@@ -89,12 +89,13 @@ function drawWorld(ctx, race, cam, w, h) {
     if (Math.abs(b.x - cam.x) > w || Math.abs(b.y - cam.y) > h) continue;
     const a = Math.min(1, b.life / 5);
     ctx.fillStyle = `rgba(255,240,248,${0.9 * a})`;
+    const fr = 1 + 0.22 * ((b.chain || 1) - 1);
     for (let j = 0; j < 5; j++) {
       const ang = j * 1.257 + i;
-      ctx.beginPath(); ctx.arc(b.x + Math.cos(ang) * 13, b.y + Math.sin(ang) * 13, 7.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(b.x + Math.cos(ang) * 16 * fr, b.y + Math.sin(ang) * 16 * fr, 9.5 * fr, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = `rgba(255,209,102,${a})`;
-    ctx.beginPath(); ctx.arc(b.x, b.y, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = (b.chain || 1) >= 3 ? `rgba(255,180,40,${a})` : `rgba(255,209,102,${a})`;
+    ctx.beginPath(); ctx.arc(b.x, b.y, 7 * fr, 0, Math.PI * 2); ctx.fill();
   }
   // Start / finish checker line.
   const s = POINTS[0], s2 = POINTS[2];
@@ -314,10 +315,12 @@ function drawHUD(ctx, race, w, h) {
   ctx.fillStyle = '#fff'; ctx.font = `900 38px ${FONT}`;
   ctx.fillText(`LAP ${Math.min(p.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`, 36, 112);
   ctx.fillStyle = '#c7d2e0'; ctx.font = `700 17px ${FONT}`;
-  const modeName = race.mode === 'elimination' ? 'ELIMINATION' : race.mode === 'timetrial' ? 'TIME TRIAL' : 'GRAND PRIX';
+  const modeName = race.mode === 'elimination' ? 'ELIMINATION' : race.mode === 'timetrial' ? 'TIME TRIAL'
+    : race.mode === 'cup' ? `🏆 CUP RACE ${race.cupRace}/3` : 'GRAND PRIX';
   ctx.fillText(`${modeName}${race.night ? ' · NIGHT' : ''}  ${fmtTime(race.time)}  BEST ${fmtTime(p.bestLap)}`, 38, 138);
   ctx.fillStyle = p.onBloom ? '#7CFC9B' : '#ffb7d5'; ctx.font = `900 19px ${FONT}`;
-  ctx.fillText(p.onBloom ? '🌸 +14% SPEED' : `🌸 planted ${Math.round(p.bloomMeters)}m`, 200, 112);
+  ctx.fillText(p.chain > 1 ? `🌸 ×${p.chain} +${14 + 7 * (p.chain - 1)}% SPEED`
+    : p.onBloom ? '🌸 +14% SPEED' : `🌸 planted ${Math.round(p.bloomMeters)}m`, 196, 112);
   // Position + standings, top-right.
   panel(ctx, w - 252, 16, 234, 252);
   ctx.fillStyle = '#fff'; ctx.font = `900 52px ${FONT}`; ctx.textAlign = 'left';
@@ -415,7 +418,7 @@ function drawHUD(ctx, race, w, h) {
     ctx.font = `800 19px ${FONT}`; ctx.fillStyle = '#ffd7e8';
     ctx.fillText('SHIFT drift = plant a pink fast lane · SPACE item', w / 2, 272);
     ctx.font = `700 16px ${FONT}`; ctx.fillStyle = '#c7d2e0';
-    ctx.fillText('1 Grand Prix · 2 Elimination · 3 Time Trial · N night', w / 2, 298);
+    ctx.fillText('1 Grand Prix · 2 Elimination · 3 Time Trial · 4 Cup · N night', w / 2, 298);
     ctx.textAlign = 'left';
   } else if (race.messageT > 0 && race.message) {
     ctx.textAlign = 'center';
@@ -424,6 +427,17 @@ function drawHUD(ctx, race, w, h) {
     ctx.strokeText(race.message, w / 2, 150);
     ctx.fillStyle = '#ffd166';
     ctx.fillText(race.message, w / 2, 150);
+    ctx.textAlign = 'left';
+  }
+  // BLOOM CHAIN multiplier, huge under the centre banner.
+  if (p.chain > 1 && race.phase === 'racing') {
+    ctx.textAlign = 'center';
+    ctx.font = `900 58px ${FONT}`;
+    ctx.lineWidth = 11; ctx.strokeStyle = 'rgba(120,10,70,0.9)';
+    const label = `🌸 ×${p.chain} BLOOM CHAIN`;
+    ctx.strokeText(label, w / 2, 176);
+    ctx.fillStyle = p.chain >= 4 ? '#ffd166' : '#ff8fc7';
+    ctx.fillText(label, w / 2, 176);
     ctx.textAlign = 'left';
   }
   if (race.phase === 'finished') drawResults(ctx, race, w, h);
@@ -438,7 +452,9 @@ function drawResults(ctx, race, w, h) {
   ctx.fillStyle = '#ffd166'; ctx.font = `900 52px ${FONT}`;
   ctx.fillText(p.place === 1 ? '🏆 YOU WIN!' : `🏁 ${ordinal(p.place).toUpperCase()} PLACE`, w / 2, by + 72);
   ctx.fillStyle = '#ffd7e8'; ctx.font = `800 20px ${FONT}`;
-  ctx.fillText(`Time ${fmtTime(p.finishTime)} · Best lap ${fmtTime(p.bestLap)} · 🌸 planted ${Math.round(p.bloomMeters)}m of bloom lane`, w / 2, by + 106);
+  ctx.fillText(race.mode === 'cup'
+    ? `Cup race ${race.cupRace}/3 · your cup points ${race.cupPoints[0]} · best chain ×${p.bestChain} · 🌸 ${Math.round(p.bloomMeters)}m planted`
+    : `Time ${fmtTime(p.finishTime)} · Best lap ${fmtTime(p.bestLap)} · best chain ×${p.bestChain} · 🌸 ${Math.round(p.bloomMeters)}m planted`, w / 2, by + 106);
   race.standings.forEach((k, i) => {
     const y = by + 152 + i * 34;
     if (k.isPlayer) { ctx.fillStyle = 'rgba(255,93,143,0.30)'; roundRect(ctx, bx + 36, y - 24, bw - 72, 32, 10); ctx.fill(); }
@@ -446,11 +462,13 @@ function drawResults(ctx, race, w, h) {
     ctx.fillStyle = '#fff'; ctx.font = `${k.isPlayer ? 900 : 700} 21px ${FONT}`; ctx.textAlign = 'left';
     ctx.fillText(`${i + 1}.  ${k.name}`, bx + 92, y);
     ctx.textAlign = 'right'; ctx.fillStyle = '#c7d2e0'; ctx.font = `700 19px ${FONT}`;
-    ctx.fillText(k.finished ? fmtTime(k.finishTime) : `lap ${Math.min(k.lap, TOTAL_LAPS)}`, bx + bw - 56, y);
+    ctx.fillText(race.mode === 'cup' ? `${race.cupPoints[k.id]} pts`
+      : k.finished ? fmtTime(k.finishTime) : `lap ${Math.min(k.lap, TOTAL_LAPS)}`, bx + bw - 56, y);
     ctx.textAlign = 'center';
   });
   ctx.fillStyle = '#fff'; ctx.font = `900 22px ${FONT}`;
-  ctx.fillText('Press R or click to race again', w / 2, by + bh - 28);
+  ctx.fillText(race.mode === 'cup' && race.cupRace < 3 ? `Press R for cup race ${race.cupRace + 1}/3`
+    : race.mode === 'cup' ? '🏆 Cup complete — press R for a new cup' : 'Press R or click to race again', w / 2, by + bh - 28);
   ctx.textAlign = 'left';
   // Confetti over the podium panel.
   for (let i = 0; i < 90; i++) {

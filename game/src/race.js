@@ -2,10 +2,14 @@
 // lane on the tarmac behind you. Anyone driving on a bloom lane (you, or a
 // rival stealing your line) gets +14% top speed and full grip, even off-road.
 // So every corner is a choice: drift wide to paint a fast lane for next lap,
-// knowing the kart behind you may use it first. Plus seven AI rivals with
+// knowing the kart behind you may use it first. BLOOM CHAIN: drift ON a
+// rival's ribbon and the multiplier climbs x2, x3, x4 — each step another
+// +7% top speed (up to +35%) with a blossom burst, so stealing a line and
+// sliding on it is the fastest thing in the game. Plus seven AI rivals with
 // mild rubber-banding, comeback items (turbo, bubble shield, slick puddle,
 // homing comet), boost pads, petal pickups, and three modes: Grand Prix
-// (3 laps), Elimination (last kart out every ~20s) and Time Trial (ghost AI).
+// (3 laps), Elimination (last kart out every ~20s), Time Trial (ghost AI)
+// and Championship Cup (3 races, 15-12-10-8-6-4-2-1 points).
 // Pure state + step(): rendering and input live elsewhere, so screenshot scenes
 // and the headless self-test drive exactly the rules a player gets.
 import { LENGTH, TRACK_WIDTH, TOTAL_LAPS, pointAt, nearest, onShortcut, ITEM_ROWS, BOOST_PADS, PETAL_ARCS } from './track.js';
@@ -33,11 +37,18 @@ const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 export class Race {
   constructor(seed = 1, mode = 'gp', night = false) {
     this.rngState = (seed * 2246822519) >>> 0 || 1;
-    this.mode = mode; // 'gp' | 'elimination' | 'timetrial'
+    this.mode = mode; // 'gp' | 'elimination' | 'timetrial' | 'cup'
     this.night = night;
+    this.cupPoints = RACERS.map(() => 0);
+    this.cupRace = 1;
     this.reset();
   }
-  setMode(mode, night) { this.mode = mode; if (night !== undefined) this.night = night; this.reset(); }
+  setMode(mode, night) {
+    this.mode = mode; if (night !== undefined) this.night = night;
+    if (mode === 'cup') { this.cupPoints = RACERS.map(() => 0); this.cupRace = 1; }
+    this.reset();
+  }
+  nextCupRace() { if (this.cupRace < 3) this.cupRace++; this.reset(); }
   rnd() {
     let s = this.rngState;
     s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.rngState = s >>> 0;
@@ -53,6 +64,7 @@ export class Race {
     this.slicks = [];
     this.comets = [];
     this.bloom = []; // planted blossom-lane points {x,y,life,owner}
+    this.cupAwarded = false;
     this.elimTimer = 22;
     this.elimCount = 0;
     this.particles = [];
@@ -81,7 +93,8 @@ export class Race {
         item: null, itemRoll: 0, boost: 0, shield: 0, spin: 0, drift: 0, driftCharge: 0,
         offroad: false, finished: false, finishTime: null, place: slot + 1,
         skill: 0.95 + this.rnd() * 0.08, laneBias: (this.rnd() - 0.5) * 90,
-        bloomMeters: 0, onBloom: false, lastBloomX: 1e9, lastBloomY: 1e9,
+        bloomMeters: 0, onBloom: false, bloomOwner: -1, lastBloomX: 1e9, lastBloomY: 1e9,
+        chain: 1, chainT: 0, bestChain: 1,
         eliminated: false, elimOrder: 0,
         itemTimer: 2 + this.rnd() * 4, petalCount: 0, padCooldown: 0, aiWobble: this.rnd() * 10,
       };
@@ -173,13 +186,17 @@ export class Race {
     const shortcut = onShortcut(k.x, k.y);
     k.offroad = near.dist > TRACK_WIDTH / 2 && !shortcut;
     // Bloom lane: a planted blossom ribbon is a fast lane for whoever is on it.
-    k.onBloom = false;
+    k.onBloom = false; k.bloomOwner = -1;
+    let bloomDist = 56;
     for (let i = this.bloom.length - 1; i >= 0; i--) {
       const b = this.bloom[i];
-      if (b.life < 13.4 && Math.abs(b.x - k.x) < 48 && Math.abs(b.y - k.y) < 48 &&
-          Math.hypot(b.x - k.x, b.y - k.y) < 48) { k.onBloom = true; break; }
+      if (b.life < 13.4 && Math.abs(b.x - k.x) < 56 && Math.abs(b.y - k.y) < 56) {
+        const d = Math.hypot(b.x - k.x, b.y - k.y);
+        if (d < bloomDist) { bloomDist = d; k.onBloom = true; k.bloomOwner = b.owner; }
+      }
     }
-    const surface = k.onBloom ? 1.14 : k.offroad ? 0.52 : shortcut ? 0.82 : 1;
+    // Bloom surface: +14% base, each chain step another +7% (x4 = +35%).
+    const surface = k.onBloom ? 1.14 + 0.07 * (k.chain - 1) : k.offroad ? 0.52 : shortcut ? 0.82 : 1;
 
     if (k.spin > 0) {
       k.spin -= dt;
@@ -191,11 +208,28 @@ export class Race {
       if (drifting) {
         if (k.drift === 0) k.drift = Math.sign(input.steer);
         k.driftCharge = Math.min(2, k.driftCharge + dt);
+        // BLOOM CHAIN: sliding on a RIVAL's ribbon climbs the multiplier.
+        if (k.onBloom && k.bloomOwner >= 0 && k.bloomOwner !== k.id) {
+          k.chainT += dt;
+          if (k.chainT > 0.75 && k.chain < 4) {
+            k.chain++; k.chainT = 0; k.bestChain = Math.max(k.bestChain, k.chain);
+            for (let i = 0; i < 30; i++) {
+              const a = (i / 30) * Math.PI * 2;
+              this.particles.push({ x: k.x, y: k.y, vx: Math.cos(a) * (120 + this.rnd() * 160),
+                vy: Math.sin(a) * (120 + this.rnd() * 160), life: 0.8, kind: 'petal' });
+            }
+            this.emit('chain', k);
+            if (k.isPlayer) this.say(`BLOOM CHAIN ×${k.chain}!`);
+          }
+        } else if (!k.onBloom && k.chain > 1) {
+          k.chainT -= dt * 1.6;
+          if (k.chainT < -1.4) { k.chain = 1; k.chainT = 0; }
+        }
         // DRIFT TO BLOOM: the slide plants the blossom lane behind the kart.
         if (Math.hypot(k.x - k.lastBloomX, k.y - k.lastBloomY) > 30) {
           const moved = Math.hypot(k.x - k.lastBloomX, k.y - k.lastBloomY);
           if (moved < 400) k.bloomMeters += moved / 10;
-          this.bloom.push({ x: k.x, y: k.y, life: 14, owner: k.id });
+          this.bloom.push({ x: k.x, y: k.y, life: 14, owner: k.id, chain: k.chain });
           if (this.bloom.length > 1100) this.bloom.splice(0, this.bloom.length - 1100);
           k.lastBloomX = k.x; k.lastBloomY = k.y;
         }
@@ -247,7 +281,15 @@ export class Race {
     }
     if (!k.finished && k.progress >= TOTAL_LAPS * LENGTH) {
       k.finished = true; k.finishTime = this.time;
-      if (k.isPlayer) { this.phase = 'finished'; this.say('FINISH!'); this.emit('finish', k); }
+      if (k.isPlayer) {
+        this.phase = 'finished'; this.say('FINISH!'); this.emit('finish', k);
+        if (this.mode === 'cup' && !this.cupAwarded) {
+          this.cupAwarded = true;
+          this.updatePlaces();
+          const pts = [15, 12, 10, 8, 6, 4, 2, 1];
+          this.standings.forEach((s, i) => { this.cupPoints[s.id] += pts[i]; });
+        }
+      }
     }
 
     // Pickups and hazards.
