@@ -240,7 +240,8 @@ export class Race {
       }
     }
     for (const slick of this.slicks) {
-      if (slick.age > 0.6 && slick.owner !== k.id && Math.hypot(k.x - slick.x, k.y - slick.y) < 34) {
+      // The dropper is immune only while escaping their own puddle.
+      if (slick.age > 0.6 && (slick.owner !== k.id || slick.age > 2.5) && Math.hypot(k.x - slick.x, k.y - slick.y) < 34) {
         this.spinOut(k, 'slick'); slick.age = -999;
       }
     }
