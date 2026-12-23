@@ -132,7 +132,10 @@ export class Race {
       this.slicks.push({ x: k.x - Math.cos(k.angle) * 46, y: k.y - Math.sin(k.angle) * 46, owner: k.id, age: 0 });
       k.item = null; this.emit('slick', k);
     } else if (item === 'comet') {
-      const ahead = this.standings.find((o) => o.id !== k.id && !o.finished && o.progress > k.progress + 40);
+      // The comet hunts the nearest kart ahead, not the race leader.
+      const ahead = this.karts
+        .filter((o) => o.id !== k.id && !o.finished && o.progress > k.progress + 40)
+        .sort((a, b) => a.progress - b.progress)[0];
       this.comets.push({ x: k.x, y: k.y, vx: Math.cos(k.angle) * 520, vy: Math.sin(k.angle) * 520, target: ahead ? ahead.id : -1, owner: k.id, life: 7 });
       k.item = null; this.emit('comet', k);
     }
