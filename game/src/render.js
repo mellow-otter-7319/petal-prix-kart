@@ -1,4 +1,6 @@
-// Canvas renderer: blossom-country circuit with kerbed edges, a start gantry,
+// Canvas renderer: the planted BLOOM LANES (pink ribbons a drift paints on
+// the road — the fast lane rivals can steal) drawn huge over the asphalt,
+// blossom-country circuit with kerbed edges, a start gantry,
 // grandstand and lake; detailed top-down karts with drift smoke, boost flames
 // and shield bubbles; and a broadcast HUD — lap counter, live standings,
 // item slot, speedometer and a minimap with every racer on it.
@@ -65,6 +67,35 @@ function drawWorld(ctx, race, cam, w, h) {
   strokeTrack(ctx, TRACK_WIDTH, '#4a4f5a');
   strokeTrack(ctx, TRACK_WIDTH - 34, '#535966');
   strokeTrack(ctx, 5, 'rgba(255,255,255,0.75)', [34, 40]);
+  // BLOOM LANES: ribbons of blossom planted by drifting. Wide, glowing pink
+  // so the hook reads from across the room; fades as the lane wilts (14s).
+  for (const pass of [[86, 'rgba(255,93,168,'], [58, 'rgba(255,140,196,'], [30, 'rgba(255,205,232,']]) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    let prev = null;
+    for (const b of race.bloom) {
+      if (Math.abs(b.x - cam.x) > w + 120 || Math.abs(b.y - cam.y) > h + 120) { prev = null; continue; }
+      const a = Math.min(1, b.life / 5);
+      if (prev && prev.owner === b.owner && Math.hypot(b.x - prev.x, b.y - prev.y) < 90) {
+        ctx.strokeStyle = pass[1] + (0.5 * a) + ')';
+        ctx.lineWidth = pass[0];
+        ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      prev = b;
+    }
+  }
+  // Flower heads sprinkled along the bloom lanes.
+  for (let i = 0; i < race.bloom.length; i += 2) {
+    const b = race.bloom[i];
+    if (Math.abs(b.x - cam.x) > w || Math.abs(b.y - cam.y) > h) continue;
+    const a = Math.min(1, b.life / 5);
+    ctx.fillStyle = `rgba(255,240,248,${0.9 * a})`;
+    for (let j = 0; j < 5; j++) {
+      const ang = j * 1.257 + i;
+      ctx.beginPath(); ctx.arc(b.x + Math.cos(ang) * 13, b.y + Math.sin(ang) * 13, 7.5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = `rgba(255,209,102,${a})`;
+    ctx.beginPath(); ctx.arc(b.x, b.y, 5.5, 0, Math.PI * 2); ctx.fill();
+  }
   // Start / finish checker line.
   const s = POINTS[0], s2 = POINTS[2];
   const ang = Math.atan2(s2.y - s.y, s2.x - s.x);
@@ -155,6 +186,7 @@ function drawWorld(ctx, race, cam, w, h) {
     else if (p.kind === 'spark2') ctx.fillStyle = `rgba(255,90,200,${a})`;
     else if (p.kind === 'spark1') ctx.fillStyle = `rgba(80,200,255,${a})`;
     else if (p.kind === 'cometTrail') ctx.fillStyle = `rgba(255,170,60,${a * 0.8})`;
+    else if (p.kind === 'petal') ctx.fillStyle = `rgba(255,120,185,${a})`;
     else ctx.fillStyle = `rgba(240,240,240,${a * 0.5})`;
     ctx.beginPath(); ctx.arc(p.x, p.y, p.kind === 'flame' ? 13 * a + 4 : 7 * a + 2, 0, Math.PI * 2); ctx.fill();
   }
@@ -258,7 +290,7 @@ function drawGantry(ctx, race) {
   ctx.fillStyle = '#fff'; ctx.font = `900 25px ${FONT}`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 4;
-  ctx.fillText('🌸 PETAL PRIX 🌸', 0, 1);
+  ctx.fillText('🌸 DRIFT TO BLOOM 🌸', 0, 1);
   ctx.restore();
   ctx.restore();
 }
@@ -274,13 +306,18 @@ function drawHUD(ctx, race, w, h) {
   const p = race.player;
   ctx.textBaseline = 'alphabetic';
   // Lap + race clock, top-left.
-  panel(ctx, 18, 16, 252, 104);
-  ctx.fillStyle = '#ffd7e8'; ctx.font = `800 17px ${FONT}`; ctx.textAlign = 'left';
-  ctx.fillText('🌸 PETAL PRIX', 38, 44);
-  ctx.fillStyle = '#fff'; ctx.font = `900 40px ${FONT}`;
-  ctx.fillText(`LAP ${Math.min(p.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`, 36, 86);
-  ctx.fillStyle = '#c7d2e0'; ctx.font = `700 18px ${FONT}`;
-  ctx.fillText(`${fmtTime(race.time)}   BEST ${fmtTime(p.bestLap)}`, 38, 112);
+  panel(ctx, 18, 16, 330, 140);
+  ctx.fillStyle = '#ffd7e8'; ctx.font = `900 21px ${FONT}`; ctx.textAlign = 'left';
+  ctx.fillText('🌸 DRIFT TO BLOOM', 38, 46);
+  ctx.fillStyle = '#ffb7d5'; ctx.font = `700 15px ${FONT}`;
+  ctx.fillText('drift paints a pink fast lane — rivals can steal it', 38, 70);
+  ctx.fillStyle = '#fff'; ctx.font = `900 38px ${FONT}`;
+  ctx.fillText(`LAP ${Math.min(p.lap, TOTAL_LAPS)}/${TOTAL_LAPS}`, 36, 112);
+  ctx.fillStyle = '#c7d2e0'; ctx.font = `700 17px ${FONT}`;
+  const modeName = race.mode === 'elimination' ? 'ELIMINATION' : race.mode === 'timetrial' ? 'TIME TRIAL' : 'GRAND PRIX';
+  ctx.fillText(`${modeName}${race.night ? ' · NIGHT' : ''}  ${fmtTime(race.time)}  BEST ${fmtTime(p.bestLap)}`, 38, 138);
+  ctx.fillStyle = p.onBloom ? '#7CFC9B' : '#ffb7d5'; ctx.font = `900 19px ${FONT}`;
+  ctx.fillText(p.onBloom ? '🌸 +14% SPEED' : `🌸 planted ${Math.round(p.bloomMeters)}m`, 200, 112);
   // Position + standings, top-right.
   panel(ctx, w - 252, 16, 234, 252);
   ctx.fillStyle = '#fff'; ctx.font = `900 52px ${FONT}`; ctx.textAlign = 'left';
@@ -295,7 +332,7 @@ function drawHUD(ctx, race, w, h) {
     ctx.fillText(`${i + 1}. ${k.name}`, w - 210, y);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#93a5bb'; ctx.font = `700 14px ${FONT}`;
-    ctx.fillText(k.finished ? fmtTime(k.finishTime) : `L${Math.min(k.lap, TOTAL_LAPS)}`, w - 34, y);
+    ctx.fillText(k.eliminated ? '✕ OUT' : k.finished ? fmtTime(k.finishTime) : `L${Math.min(k.lap, TOTAL_LAPS)}`, w - 34, y);
     ctx.textAlign = 'left';
   });
   // Minimap, bottom-left.
@@ -353,6 +390,15 @@ function drawHUD(ctx, race, w, h) {
     roundRect(ctx, bx, by, bw * Math.min(1, (p.boost > 0 ? 1 : p.driftCharge / 1.6)), 12, 6); ctx.fill();
     ctx.textAlign = 'left';
   }
+  if (race.mode === 'elimination' && race.phase === 'racing') {
+    const alive = race.karts.filter((k) => !k.eliminated).length;
+    ctx.textAlign = 'center';
+    panel(ctx, w / 2 - 230, 16, 460, 54);
+    ctx.fillStyle = race.elimTimer < 6 ? '#ff6b6b' : '#ffd166';
+    ctx.font = `900 27px ${FONT}`;
+    ctx.fillText(`☠ LAST KART OUT IN ${Math.ceil(race.elimTimer)}s · ${alive} LEFT`, w / 2, 52);
+    ctx.textAlign = 'left';
+  }
   // Centre messages and countdown lights.
   if (race.phase === 'countdown') {
     const n = Math.ceil(race.countdown);
@@ -360,14 +406,16 @@ function drawHUD(ctx, race, w, h) {
     ctx.fillStyle = 'rgba(20,26,38,0.72)';
     roundRect(ctx, w / 2 - 190, 92, 380, 150, 22); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = `900 44px ${FONT}`;
-    ctx.fillText('🌸 PETAL PRIX 🌸', w / 2, 148);
+    ctx.fillText('🌸 DRIFT TO BLOOM 🌸', w / 2, 148);
     for (let i = 0; i < 3; i++) {
       ctx.fillStyle = i < 4 - n ? '#ff4757' : 'rgba(255,255,255,0.22)';
       ctx.beginPath(); ctx.arc(w / 2 - 56 + i * 56, 196, 21, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2.5; ctx.stroke();
     }
     ctx.font = `800 19px ${FONT}`; ctx.fillStyle = '#ffd7e8';
-    ctx.fillText('WASD / arrows drive · SHIFT drift · SPACE item', w / 2, 272);
+    ctx.fillText('SHIFT drift = plant a pink fast lane · SPACE item', w / 2, 272);
+    ctx.font = `700 16px ${FONT}`; ctx.fillStyle = '#c7d2e0';
+    ctx.fillText('1 Grand Prix · 2 Elimination · 3 Time Trial · N night', w / 2, 298);
     ctx.textAlign = 'left';
   } else if (race.messageT > 0 && race.message) {
     ctx.textAlign = 'center';
@@ -390,7 +438,7 @@ function drawResults(ctx, race, w, h) {
   ctx.fillStyle = '#ffd166'; ctx.font = `900 52px ${FONT}`;
   ctx.fillText(p.place === 1 ? '🏆 YOU WIN!' : `🏁 ${ordinal(p.place).toUpperCase()} PLACE`, w / 2, by + 72);
   ctx.fillStyle = '#ffd7e8'; ctx.font = `800 20px ${FONT}`;
-  ctx.fillText(`Time ${fmtTime(p.finishTime)} · Best lap ${fmtTime(p.bestLap)} · 🌸 × ${p.petalCount}`, w / 2, by + 106);
+  ctx.fillText(`Time ${fmtTime(p.finishTime)} · Best lap ${fmtTime(p.bestLap)} · 🌸 planted ${Math.round(p.bloomMeters)}m of bloom lane`, w / 2, by + 106);
   race.standings.forEach((k, i) => {
     const y = by + 152 + i * 34;
     if (k.isPlayer) { ctx.fillStyle = 'rgba(255,93,143,0.30)'; roundRect(ctx, bx + 36, y - 24, bw - 72, 32, 10); ctx.fill(); }
@@ -439,6 +487,25 @@ export function render(ctx, race, w, h) {
     ctx.restore();
   }
   drawTrees(ctx, cam, w / scale / 2 + 120, h / scale / 2 + 120);
+  if (race.night) {
+    ctx.fillStyle = 'rgba(8,12,44,0.42)';
+    ctx.fillRect(cam.x - w / scale, cam.y - h / scale, (w / scale) * 2, (h / scale) * 2);
+    // Headlight cones and bloom glow punch through the dark.
+    for (const k of race.karts) {
+      if (k.eliminated) continue;
+      ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.angle);
+      const beam = ctx.createRadialGradient(30, 0, 10, 190, 0, 230);
+      beam.addColorStop(0, 'rgba(255,244,190,0.5)'); beam.addColorStop(1, 'rgba(255,244,190,0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath(); ctx.moveTo(26, -14); ctx.lineTo(300, -95); ctx.lineTo(300, 95); ctx.lineTo(26, 14); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    for (const b of race.bloom) {
+      if (Math.abs(b.x - cam.x) > w / scale || Math.abs(b.y - cam.y) > h / scale) continue;
+      ctx.fillStyle = `rgba(255,120,190,${0.35 * Math.min(1, b.life / 5)})`;
+      ctx.beginPath(); ctx.arc(b.x, b.y, 40, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   ctx.restore();
   drawHUD(ctx, race, w, h);
 }

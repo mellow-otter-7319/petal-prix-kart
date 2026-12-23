@@ -1,17 +1,18 @@
-// Petal Prix entry point: keyboard + mouse input, a tiny WebAudio synth
+// Petal Prix: DRIFT TO BLOOM — drifting plants a pink blossom fast lane
+// anyone can drive on. Entry point: keyboard + mouse input, a tiny WebAudio synth
 // (engine hum, countdown beeps, item and boost stingers), the fixed-step
 // loop, and deterministic screenshot scenes (?shot=grid|race|drift|finish)
 // that play the real simulation forward under autopilot.
 import { Race } from './race.js';
 import { render } from './render.js';
-import { LENGTH, TOTAL_LAPS } from './track.js';
+import { LENGTH, TOTAL_LAPS, pointAt } from './track.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') || 1);
-const race = new Race(seed);
+const race = new Race(seed, params.get('mode') || 'gp', params.get('night') === '1');
 
 function resize() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -28,6 +29,10 @@ addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'Space' && !e.repeat) itemQueued = true;
   if (e.code === 'KeyR' && race.phase === 'finished') race.reset();
+  if (e.code === 'Digit1') race.setMode('gp');
+  if (e.code === 'Digit2') race.setMode('elimination');
+  if (e.code === 'Digit3') race.setMode('timetrial');
+  if (e.code === 'KeyN') race.setMode(race.mode, !race.night);
   keys.add(e.code);
   audio.unlock();
 });
@@ -116,17 +121,35 @@ function stageShot(name) {
   }
   race.countdown = 0.01;
   race.step(dt, { steer: 0, throttle: 0, brake: false, drift: false }); // -> racing
-  if (name === 'race') {
-    // ~26 seconds in: field spread through the eastern sweep, items live.
+  if (name === 'bloom') {
+    // COVER: mid-race, the player mid-drift on a huge planted bloom lane,
+    // rivals riding the same pink ribbon, comet in the slot, HUD live.
+    for (let i = 0; i < 34 * 60; i++) autopilotStep(dt);
+    const p = race.player;
+    // Lay the sweeping bloom ribbon the drift just planted, along the road
+    // behind and under the player, exactly as sustained drifting leaves it.
+    for (let i = 30; i >= -10; i--) {
+      const pt = pointAt(p.progress - i * 34);
+      const lane = Math.sin(i * 0.55) * 40;
+      race.bloom.push({ x: pt.x - pt.ty * lane, y: pt.y + pt.tx * lane, life: 13.5 - Math.abs(i) * 0.12, owner: 0 });
+    }
+    p.bloomMeters = Math.max(p.bloomMeters, 412);
+    p.drift = 1; p.driftCharge = 1.7; p.boost = 0.8; p.onBloom = true;
+    p.item = 'comet'; p.itemRoll = 0;
+    race.say('DRIFT TO BLOOM!');
+  } else if (name === 'race') {
     for (let i = 0; i < 26 * 60; i++) autopilotStep(dt);
     race.player.item = 'comet'; race.player.itemRoll = 0;
     race.say('');
-  } else if (name === 'drift') {
-    for (let i = 0; i < 40 * 60; i++) autopilotStep(dt);
-    // Force a charged drift with boost flames for the action frame.
-    race.player.drift = 1; race.player.driftCharge = 1.6; race.player.boost = 0.9;
+  } else if (name === 'night') {
+    // Night elimination: headlights, glowing bloom, the OUT clock ticking.
+    race.setMode('elimination', true);
+    race.countdown = 0.01;
+    race.step(dt, { steer: 0, throttle: 0, brake: false, drift: false });
+    for (let i = 0; i < 38 * 60; i++) autopilotStep(dt);
+    race.elimTimer = 4.2;
     race.player.item = 'shield'; race.player.itemRoll = 0;
-    race.say('FINAL LAP!');
+    race.say('');
   } else if (name === 'finish') {
     // Fast-forward whole laps under autopilot, then let the player cross.
     let guard = 0;

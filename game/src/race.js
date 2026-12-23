@@ -1,6 +1,11 @@
-// Race simulation: kart physics with intentful drifting, seven AI rivals on
-// racing lines with mild rubber-banding, comeback items (turbo, bubble shield,
-// slick puddle, homing comet), boost pads, petal pickups, laps and standings.
+// Race simulation. THE HOOK — DRIFT TO BLOOM: drifting plants a pink blossom
+// lane on the tarmac behind you. Anyone driving on a bloom lane (you, or a
+// rival stealing your line) gets +14% top speed and full grip, even off-road.
+// So every corner is a choice: drift wide to paint a fast lane for next lap,
+// knowing the kart behind you may use it first. Plus seven AI rivals with
+// mild rubber-banding, comeback items (turbo, bubble shield, slick puddle,
+// homing comet), boost pads, petal pickups, and three modes: Grand Prix
+// (3 laps), Elimination (last kart out every ~20s) and Time Trial (ghost AI).
 // Pure state + step(): rendering and input live elsewhere, so screenshot scenes
 // and the headless self-test drive exactly the rules a player gets.
 import { LENGTH, TRACK_WIDTH, TOTAL_LAPS, pointAt, nearest, onShortcut, ITEM_ROWS, BOOST_PADS, PETAL_ARCS } from './track.js';
@@ -26,10 +31,13 @@ export const ITEMS = {
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Race {
-  constructor(seed = 1) {
+  constructor(seed = 1, mode = 'gp', night = false) {
     this.rngState = (seed * 2246822519) >>> 0 || 1;
+    this.mode = mode; // 'gp' | 'elimination' | 'timetrial'
+    this.night = night;
     this.reset();
   }
+  setMode(mode, night) { this.mode = mode; if (night !== undefined) this.night = night; this.reset(); }
   rnd() {
     let s = this.rngState;
     s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.rngState = s >>> 0;
@@ -44,6 +52,9 @@ export class Race {
     this.events = [];
     this.slicks = [];
     this.comets = [];
+    this.bloom = []; // planted blossom-lane points {x,y,life,owner}
+    this.elimTimer = 22;
+    this.elimCount = 0;
     this.particles = [];
     this.boxes = [];
     for (const d of ITEM_ROWS) for (const lane of [-58, 0, 58]) {
@@ -70,6 +81,8 @@ export class Race {
         item: null, itemRoll: 0, boost: 0, shield: 0, spin: 0, drift: 0, driftCharge: 0,
         offroad: false, finished: false, finishTime: null, place: slot + 1,
         skill: 0.95 + this.rnd() * 0.08, laneBias: (this.rnd() - 0.5) * 90,
+        bloomMeters: 0, onBloom: false, lastBloomX: 1e9, lastBloomY: 1e9,
+        eliminated: false, elimOrder: 0,
         itemTimer: 2 + this.rnd() * 4, petalCount: 0, padCooldown: 0, aiWobble: this.rnd() * 10,
       };
     });
@@ -81,7 +94,9 @@ export class Race {
 
   updatePlaces() {
     const sorted = [...this.karts].sort((a, b) =>
-      (b.finished - a.finished) || (a.finished ? a.finishTime - b.finishTime : b.progress - a.progress));
+      (a.eliminated - b.eliminated) ||
+      (a.eliminated ? b.elimOrder - a.elimOrder :
+       (b.finished - a.finished) || (a.finished ? a.finishTime - b.finishTime : b.progress - a.progress)));
     sorted.forEach((k, i) => { k.place = i + 1; });
     this.standings = sorted;
   }
@@ -157,7 +172,14 @@ export class Race {
     k.sample = near.index;
     const shortcut = onShortcut(k.x, k.y);
     k.offroad = near.dist > TRACK_WIDTH / 2 && !shortcut;
-    const surface = k.offroad ? 0.52 : shortcut ? 0.82 : 1;
+    // Bloom lane: a planted blossom ribbon is a fast lane for whoever is on it.
+    k.onBloom = false;
+    for (let i = this.bloom.length - 1; i >= 0; i--) {
+      const b = this.bloom[i];
+      if (b.life < 13.4 && Math.abs(b.x - k.x) < 48 && Math.abs(b.y - k.y) < 48 &&
+          Math.hypot(b.x - k.x, b.y - k.y) < 48) { k.onBloom = true; break; }
+    }
+    const surface = k.onBloom ? 1.14 : k.offroad ? 0.52 : shortcut ? 0.82 : 1;
 
     if (k.spin > 0) {
       k.spin -= dt;
@@ -169,6 +191,14 @@ export class Race {
       if (drifting) {
         if (k.drift === 0) k.drift = Math.sign(input.steer);
         k.driftCharge = Math.min(2, k.driftCharge + dt);
+        // DRIFT TO BLOOM: the slide plants the blossom lane behind the kart.
+        if (Math.hypot(k.x - k.lastBloomX, k.y - k.lastBloomY) > 30) {
+          const moved = Math.hypot(k.x - k.lastBloomX, k.y - k.lastBloomY);
+          if (moved < 400) k.bloomMeters += moved / 10;
+          this.bloom.push({ x: k.x, y: k.y, life: 14, owner: k.id });
+          if (this.bloom.length > 1100) this.bloom.splice(0, this.bloom.length - 1100);
+          k.lastBloomX = k.x; k.lastBloomY = k.y;
+        }
       } else if (k.drift !== 0) {
         // Release: a charged drift pays out as boost, tiered by charge time.
         if (k.driftCharge > 0.55) { k.boost = Math.max(k.boost, k.driftCharge > 1.3 ? 1.5 : 0.85); this.emit('driftBoost', k); }
@@ -181,11 +211,11 @@ export class Race {
       const top = (k.boost > 0 ? 640 : 472) * surface * (k.isPlayer ? 1 : k.skill * rubber);
       if (input.throttle > 0) fwd += (k.boost > 0 ? 560 : 350) * input.throttle * dt * (fwd < top ? 1 : 0);
       if (input.brake) fwd -= (fwd > 30 ? 520 : 190) * dt;
-      fwd -= fwd * (k.offroad ? 0.85 : 0.16) * dt;
+      fwd -= fwd * (k.offroad && !k.onBloom ? 0.85 : 0.16) * dt;
       if (fwd > top) fwd = Math.max(top, fwd - 420 * dt);
       fwd = Math.max(-150, fwd);
       // Grip: lateral velocity bleeds off fast on tarmac, slowly mid-drift.
-      lat *= Math.exp(-(k.drift !== 0 ? 2.1 : 8.5) * dt);
+      lat *= Math.exp(-(k.drift !== 0 ? 2.1 : k.onBloom ? 12 : 8.5) * dt);
     }
     if (k.boost > 0) k.boost -= dt;
     if (k.shield > 0) k.shield -= dt;
@@ -250,7 +280,7 @@ export class Race {
       this.particles.push({
         x: k.x - nfx * 26, y: k.y - nfy * 26,
         vx: -k.vx * 0.25 + (this.rnd() - 0.5) * 40, vy: -k.vy * 0.25 + (this.rnd() - 0.5) * 40,
-        life: 0.55, kind: k.boost > 0 ? 'flame' : k.driftCharge > 1.3 ? 'spark2' : k.driftCharge > 0.55 ? 'spark1' : 'smoke',
+        life: 0.55, kind: k.boost > 0 ? 'flame' : k.drift !== 0 ? 'petal' : 'smoke',
       });
     }
   }
@@ -266,6 +296,26 @@ export class Race {
       return;
     }
     this.time += dt;
+    for (const b of this.bloom) b.life -= dt;
+    this.bloom = this.bloom.filter((b) => b.life > 0);
+    if (this.mode === 'elimination' && this.phase === 'racing') {
+      const alive = this.karts.filter((k) => !k.eliminated && !k.finished);
+      if (alive.length > 1) {
+        this.elimTimer -= dt;
+        if (this.elimTimer <= 0) {
+          const out = alive.sort((a, b) => a.progress - b.progress)[0];
+          out.eliminated = true; out.elimOrder = ++this.elimCount; out.spin = 1.4; out.boost = 0;
+          this.elimTimer = 20;
+          this.emit('eliminated', out);
+          if (out.isPlayer) { this.phase = 'finished'; this.say('ELIMINATED!'); }
+          else this.say(`${out.name} IS OUT!`);
+          if (alive.length - 1 === 1 && !this.player.eliminated) {
+            this.phase = 'finished'; this.player.finished = true;
+            this.player.finishTime = this.time; this.say('LAST KART STANDING!');
+          }
+        }
+      }
+    }
     for (const k of this.karts) {
       let input;
       if (k.isPlayer) input = playerInput;
@@ -274,12 +324,13 @@ export class Race {
         k.itemTimer -= dt;
         if (k.item && k.itemTimer <= 0) { this.useItem(k); k.itemTimer = 3 + this.rnd() * 5; }
       }
-      if (k.finished) input = { steer: input.steer, throttle: 0.55, brake: false, drift: false };
+      if (k.finished || k.eliminated) input = { steer: input.steer, throttle: k.eliminated ? 0 : 0.55, brake: k.eliminated, drift: false };
       this.stepKart(k, input, dt);
     }
     // Kart-to-kart bumps: soft separation, the faster kart keeps its line.
     for (let i = 0; i < this.karts.length; i++) for (let j = i + 1; j < this.karts.length; j++) {
       const a = this.karts[i], b = this.karts[j];
+      if (this.mode === 'timetrial' && (a.isPlayer || b.isPlayer)) continue; // ghost rivals
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d > 0 && d < 52) {
         const push = (52 - d) / 2, ux = dx / d, uy = dy / d;
